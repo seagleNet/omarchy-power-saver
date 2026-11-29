@@ -402,3 +402,16 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     [ "$output" = "dimmed 100 25" ]
     [ "$(brightness)" -eq 1 ]
 }
+
+@test "Service.qml parses every line effects.sh prints" {
+    # Each literal prefix effects.sh echoes must be a string Service.qml's reportRun matches.
+    local prefix missing=""
+    while IFS= read -r prefix; do
+        [[ -z $prefix ]] && continue
+        grep -qF "\"$prefix\"" "$REPO/Service.qml" || missing+=" ${prefix@Q}"
+    done < <(grep -o 'echo "[^"$]*' "$REPO/effects.sh" | sed 's/^echo "//' | sort -u)
+    [ -z "$missing" ] || {
+        echo "not parsed by Service.qml:$missing"
+        false
+    }
+}

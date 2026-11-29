@@ -128,8 +128,8 @@ Item {
         return
       }
       if (entry && entry.threshold !== undefined) {
-        var n = Number(entry.threshold)
-        if (isFinite(n) && n >= 5 && n <= 95)
+        var n = entry.threshold
+        if (typeof n === "number" && isFinite(n) && n >= 5 && n <= 95)
           nextThreshold = Math.round(n)
         else
           problems.push("ignoring threshold " + JSON.stringify(entry.threshold) + ", expected a number from 5 to 95; using " + defaultThreshold + "%")
@@ -214,12 +214,25 @@ Item {
   // What the last finished run applied, "normal" or "saver" plus the effects;
   // "" until the first one.
   property string applied: ""
+  // The key of the last run that failed, so it is retried only once.
+  property string failedKey: ""
   property var pending: null
 
-  PersistentProperties {
-    id: persisted
-    reloadableId: "seaglenet-power-saver"
-    property bool switchedThisDischarge: false
+  // Whether the low-battery switch already happened this discharge. Kept in
+  // the runtime directory, so a shell restart does not switch again; logout
+  // clears it.
+  property bool switchedThisDischarge: String(switchedFile.text() || "").trim() === "1"
+  FileView {
+    id: switchedFile
+    path: Quickshell.env("XDG_RUNTIME_DIR") ? Quickshell.env("XDG_RUNTIME_DIR") + "/seaglenet-power-saver.switched" : ""
+    blockLoading: true
+    printErrors: false
+  }
+
+  function setSwitched(value) {
+    switchedThisDischarge = value
+    if (switchedFile.path !== "")
+      switchedFile.setText(value ? "1" : "")
   }
 
   function batteryLevel() {
@@ -246,9 +259,10 @@ Item {
   }
 
   function rearm() {
-    if (persisted.switchedThisDischarge)
+    if (switchedThisDischarge) {
       log("on AC, low-battery switch rearmed")
-    persisted.switchedThisDischarge = false
+      setSwitched(false)
+    }
   }
 
   function checkBattery() {
@@ -256,12 +270,12 @@ Item {
       rearm()
       return
     }
-    if (persisted.switchedThisDischarge || !discharging())
+    if (switchedThisDischarge || !discharging())
       return
     var level = batteryLevel()
     if (level < 0 || level > threshold)
       return
-    persisted.switchedThisDischarge = true
+    setSwitched(true)
     if (saver) {
       log("battery at " + level + "%, already in power-saver")
       return
@@ -466,8 +480,11 @@ Item {
           root.warn("unexpected output from the effects script: " + message.slice(0, 500))
       }
     }
-    onExited: {
-      root.applied = key
+    onExited: function (exitCode) {
+      // A failed run is tried once more on the next battery check, then left.
+      if (exitCode === 0 || root.failedKey === key)
+        root.applied = key
+      root.failedKey = exitCode === 0 ? "" : key
       // Deferred: the process still reports running while it signals exit.
       if (root.pending !== null)
         Qt.callLater(root.runPending)
@@ -492,14 +509,21 @@ Item {
     running: true
     repeat: true
     triggeredOnStart: true
-    onTriggered: root.checkBattery()
+    onTriggered: {
+      root.checkBattery()
+      if (!effectsProcess.running)
+        root.apply()
+    }
   }
 
   // Gives the cleanup of an instance unloaded just before this one time to
   // take the lock first, and UPower time to report the battery.
+  // shortcut: flock does not queue waiters in order, so this only outlasts an
+  // old run still holding the lock (at most ~2.5 s); if runs get slower, order
+  // the cleanup and the first run explicitly.
   Timer {
     id: startupDelay
-    interval: 1000
+    interval: 3000
     onTriggered: {
       var level = root.batteryLevel()
       var power = level < 0 ? "no battery" : level + "% " + (UPower.onBattery ? "on battery" : "on AC")
