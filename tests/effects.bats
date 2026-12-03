@@ -170,7 +170,8 @@ brightness() {
 }
 
 @test "an invalid dim level fails without touching anything" {
-    for level in 0 1 9 101 abc ""; do
+    # Leading zeros too: bash arithmetic would read them as octal.
+    for level in 0 1 9 101 abc "" 08 030; do
         effects saver animations "dim=$level"
         [ "$status" -eq 1 ]
         [[ $output == *"error: invalid dim level"* ]]
@@ -235,21 +236,16 @@ $(refresh_rule 60 165)" ]
     [ ! -e "$TOGGLE" ]
 }
 
-@test "a rerun keeps the rate from before the rule and does not reload" {
+@test "while lowered, the rate from before the rule is kept" {
     effects saver refresh=60
-    HYPRCTL_MONITORS='[{"name": "eDP-1", "width": 2560, "height": 1600, "refreshRate": 60,
-        "availableModes": ["2560x1600@165.00Hz", "2560x1600@120.00Hz", "2560x1600@60.00Hz"]}]' \
-        effects saver refresh=60
+    export HYPRCTL_MONITORS='[{"name": "eDP-1", "width": 2560, "height": 1600, "refreshRate": 60,
+        "availableModes": ["2560x1600@165.00Hz", "2560x1600@120.00Hz", "2560x1600@60.00Hz"]}]'
+    effects saver refresh=60
     [ "$status" -eq 0 ]
     [ "$output" = "refresh 165 60" ]
     [ "$(reloads)" -eq 1 ]
-}
-
-@test "a higher limit while lowered raises to it, from the rate before" {
-    effects saver refresh=60
-    HYPRCTL_MONITORS='[{"name": "eDP-1", "width": 2560, "height": 1600, "refreshRate": 60,
-        "availableModes": ["2560x1600@165.00Hz", "2560x1600@120.00Hz", "2560x1600@60.00Hz"]}]' \
-        effects saver refresh=120
+    # A higher limit raises to it, from the rate before.
+    effects saver refresh=120
     [ "$output" = "refresh 165 120" ]
     [ "$(cat "$TOGGLE")" = "$HEADER
 $(refresh_rule 120 165)" ]
@@ -269,7 +265,7 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
 }
 
 @test "an invalid refresh rate fails without touching anything" {
-    for rate in 0 29 1001 60.5 abc ""; do
+    for rate in 0 29 1001 60.5 abc "" 060 0060; do
         effects saver "refresh=$rate"
         [ "$status" -eq 1 ]
         [[ $output == *"error: invalid refresh rate"* ]]
@@ -376,15 +372,6 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     [ "$output" = "error: removed an invalid brightness state file" ]
     [ ! -L "$STATE" ]
     [ "$(cat "$BATS_TEST_TMPDIR/target")" = "panel 800 300" ]
-}
-
-@test "levels with leading zeros are refused, not read as octal" {
-    for arg in dim=08 dim=030 refresh=060 refresh=0060; do
-        effects saver "$arg"
-        [ "$status" -eq 1 ]
-        [[ $output == "error: invalid "* ]]
-    done
-    [ "$(brightness)" -eq 800 ]
 }
 
 @test "a backlight with a maximum of 0 counts as none" {
