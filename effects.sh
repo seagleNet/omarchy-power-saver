@@ -25,6 +25,9 @@
 # "refresh unsupported <hz>" (no mode that slow), "refresh failed <hz>" (the
 # panel did not take it), "refresh restored <hz>", "refresh mirrored" and
 # "no laptop screen".
+#
+# `switched` reads and writes the low-battery switch marker instead, see below;
+# it prints "switched 1" or "switched 0".
 
 changed=0
 fail() {
@@ -55,6 +58,26 @@ fi
 exec 9>"$runtime/seaglenet-power-saver.lock" || fail "could not open the lock file"
 flock 9 || fail "could not take the lock"
 brightness_state="$runtime/seaglenet-power-saver.brightness"
+# `switched` prints whether the low-battery switch already happened this
+# discharge, `switched 1` or `switched 0` sets it. A symlink or a file not
+# ours is removed, and at most two characters of the marker are read.
+if [[ $1 == switched ]]; then
+    marker="$runtime/seaglenet-power-saver.switched"
+    if [[ -e $marker || -L $marker ]] && ! [[ -f $marker && ! -L $marker && -O $marker ]]; then
+        try rm -f "$marker"
+    fi
+    case ${2-} in
+    "")
+        value=""
+        [[ -f $marker ]] && read -rn 2 value <"$marker"
+        [[ $value == 1 ]] && echo "switched 1" || echo "switched 0"
+        ;;
+    1) echo 1 >"$marker" || fail "could not write $marker" ;;
+    0) try rm -f "$marker" ;;
+    *) fail "invalid switched value ${2@Q}, expected 0 or 1" ;;
+    esac
+    exit 0
+fi
 # Prints the raw current and maximum brightness of a backlight device, or
 # fails unless both are plain decimals, since they go into arithmetic.
 read_brightness() {

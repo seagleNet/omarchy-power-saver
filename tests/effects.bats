@@ -415,3 +415,38 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
         false
     }
 }
+
+@test "switched is kept in the runtime directory" {
+    effects switched
+    [ "$output" = "switched 0" ]
+    effects switched 1
+    [ "$status" -eq 0 ]
+    effects switched
+    [ "$output" = "switched 1" ]
+    effects switched 0
+    effects switched
+    [ "$output" = "switched 0" ]
+    [ ! -e "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
+    [ "$(reloads)" -eq 0 ]
+}
+
+@test "a symlinked switched marker is removed, not followed" {
+    echo 1 >"$BATS_TEST_TMPDIR/target"
+    ln -s "$BATS_TEST_TMPDIR/target" "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched"
+    effects switched
+    [ "$output" = "switched 0" ]
+    [ ! -L "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
+    effects switched 1
+    [ "$(cat "$BATS_TEST_TMPDIR/target")" = 1 ]
+    [ -f "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
+    [ ! -L "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
+}
+
+@test "only the start of a large switched marker is read" {
+    {
+        echo 1
+        head -c 1000000 /dev/zero
+    } >"$XDG_RUNTIME_DIR/seaglenet-power-saver.switched"
+    effects switched
+    [ "$output" = "switched 1" ]
+}

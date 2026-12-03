@@ -220,19 +220,29 @@ Item {
 
   // Whether the low-battery switch already happened this discharge. Kept in
   // the runtime directory, so a shell restart does not switch again; logout
-  // clears it.
-  property bool switchedThisDischarge: String(switchedFile.text() || "").trim() === "1"
-  FileView {
-    id: switchedFile
-    path: Quickshell.env("XDG_RUNTIME_DIR") ? Quickshell.env("XDG_RUNTIME_DIR") + "/seaglenet-power-saver.switched" : ""
-    blockLoading: true
-    printErrors: false
+  // clears it. effects.sh reads and writes it, with its runtime directory
+  // checks; the battery is not checked until it has been read.
+  property bool switchedThisDischarge: false
+  property bool switchedLoaded: false
+  Process {
+    id: switchedReader
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var line = String(text || "").trim()
+        if (line !== "switched 1" && line !== "switched 0")
+          root.warn("could not read whether the low-battery switch happened: " + line.replace(/^error: /, ""))
+        root.switchedThisDischarge = line === "switched 1"
+        root.switchedLoaded = true
+        root.checkBattery()
+      }
+    }
   }
 
   function setSwitched(value) {
     switchedThisDischarge = value
-    if (switchedFile.path !== "")
-      switchedFile.setText(value ? "1" : "")
+    if (effectsScript !== "")
+      Quickshell.execDetached(["bash", "-c", effectsScript, "power-saver", "switched", value ? "1" : "0"])
   }
 
   function batteryLevel() {
@@ -266,6 +276,8 @@ Item {
   }
 
   function checkBattery() {
+    if (!switchedLoaded)
+      return
     if (!UPower.onBattery) {
       rearm()
       return
@@ -537,6 +549,12 @@ Item {
 
   Component.onCompleted: {
     readSettings()
+    if (effectsScript === "") {
+      switchedLoaded = true
+    } else {
+      switchedReader.command = ["bash", "-c", effectsScript, "power-saver", "switched"]
+      switchedReader.running = true
+    }
     startupDelay.start()
   }
 
