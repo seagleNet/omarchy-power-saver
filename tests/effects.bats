@@ -407,10 +407,11 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     effects switched
     [ "$output" = "switched 0" ]
     effects switched 1
-    [ "$status" -eq 0 ]
+    [ "$output" = "switched 1" ]
     effects switched
     [ "$output" = "switched 1" ]
     effects switched 0
+    [ "$output" = "switched 0" ]
     effects switched
     [ "$output" = "switched 0" ]
     [ ! -e "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
@@ -436,4 +437,24 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     } >"$XDG_RUNTIME_DIR/seaglenet-power-saver.switched"
     effects switched
     [ "$output" = "switched 1" ]
+}
+
+@test "an unreadable switched marker is an error" {
+    [ "$(id -u)" -ne 0 ] || skip "root reads any file"
+    echo 1 >"$XDG_RUNTIME_DIR/seaglenet-power-saver.switched"
+    chmod 000 "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched"
+    effects switched
+    [ "$status" -eq 1 ]
+    [[ $output == "error: could not read "* ]]
+}
+
+@test "a switched marker that cannot be removed is an error, with no value" {
+    mkdir "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched"
+    touch "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched/keep"
+    effects switched
+    [ "$status" -eq 1 ]
+    [[ $output == "error: rm failed"* ]]
+    effects switched 1
+    [ "$status" -eq 1 ]
+    [[ $output != *"switched 1"* ]]
 }

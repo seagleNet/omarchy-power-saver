@@ -27,7 +27,7 @@
 # "no laptop screen".
 #
 # `switched` reads and writes the low-battery switch marker instead, see below;
-# it prints "switched 1" or "switched 0".
+# it prints "switched 1" or "switched 0", the value read or written.
 
 changed=0
 fail() {
@@ -60,7 +60,8 @@ flock 9 || fail "could not take the lock"
 brightness_state="$runtime/seaglenet-power-saver.brightness"
 # `switched` prints whether the low-battery switch already happened this
 # discharge, `switched 1` or `switched 0` sets it. A symlink or a file not
-# ours is removed, and at most two characters of the marker are read.
+# ours is removed, and at most two bytes of the marker are read. A marker
+# that cannot be read is an error, so Service.qml does not switch again.
 if [[ $1 == switched ]]; then
     marker="$runtime/seaglenet-power-saver.switched"
     if [[ -e $marker || -L $marker ]] && ! [[ -f $marker && ! -L $marker && -O $marker ]]; then
@@ -69,11 +70,19 @@ if [[ $1 == switched ]]; then
     case ${2-} in
     "")
         value=""
-        [[ -f $marker ]] && read -rn 2 value <"$marker"
+        if [[ -f $marker ]]; then
+            value=$(head -c 2 -- "$marker" 2>/dev/null) || fail "could not read $marker"
+        fi
         [[ $value == 1 ]] && echo "switched 1" || echo "switched 0"
         ;;
-    1) echo 1 >"$marker" || fail "could not write $marker" ;;
-    0) try rm -f "$marker" ;;
+    1)
+        echo 1 >"$marker" || fail "could not write $marker"
+        echo "switched 1"
+        ;;
+    0)
+        try rm -f "$marker"
+        echo "switched 0"
+        ;;
     *) fail "invalid switched value ${2@Q}, expected 0 or 1" ;;
     esac
     exit 0

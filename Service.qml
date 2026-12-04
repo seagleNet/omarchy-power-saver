@@ -221,7 +221,10 @@ Item {
   // Whether the low-battery switch already happened this discharge. Kept in
   // the runtime directory, so a shell restart does not switch again; logout
   // clears it. effects.sh reads and writes it, with its runtime directory
-  // checks; the battery is not checked until it has been read.
+  // checks. A switch that is not kept would repeat on every start and override
+  // the profile the user picked since, so the battery is not checked until the
+  // marker has been read, never if that fails, and the profile only switches
+  // once the marker is written.
   property bool switchedThisDischarge: false
   property bool switchedLoaded: false
   Process {
@@ -230,11 +233,40 @@ Item {
       waitForEnd: true
       onStreamFinished: {
         var line = String(text || "").trim()
-        if (line !== "switched 1" && line !== "switched 0")
-          root.warn("could not read whether the low-battery switch happened: " + line.replace(/^error: /, ""))
+        if (line !== "switched 1" && line !== "switched 0") {
+          root.warn("could not read whether the low-battery switch happened, so it is off until the next start: " + line.replace(/^error: /, ""))
+          return
+        }
         root.switchedThisDischarge = line === "switched 1"
+        // Not checked here: at startup Omarchy's battery service applies the
+        // remembered profile and would undo a switch now; the timer checks after.
         root.switchedLoaded = true
-        root.checkBattery()
+      }
+    }
+  }
+
+  Process {
+    id: switchedWriter
+    property int level: 0
+    command: ["bash", "-c", root.effectsScript, "power-saver", "switched", "1"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var line = String(text || "").trim()
+        if (line !== "switched 1") {
+          root.warn("could not record the low-battery switch, so it did not switch: " + line.replace(/^error: /, ""))
+          return
+        }
+        // Plugged in, or switched by hand, while the marker was written.
+        if (!root.switchedThisDischarge || !UPower.onBattery || root.saver)
+          return
+        root.log("battery at " + switchedWriter.level + "% (threshold " + root.threshold + "%), switching from " + root.profileName() + " to power-saver")
+        root.autoSwitch = {
+          "level": switchedWriter.level,
+          "from": root.profileName(),
+          "at": Date.now()
+        }
+        PowerProfiles.profile = PowerProfile.PowerSaver
       }
     }
   }
@@ -275,6 +307,9 @@ Item {
     }
   }
 
+  // When the power source last changed to battery, in ms since the epoch.
+  property real unpluggedAt: 0
+
   function checkBattery() {
     if (!switchedLoaded)
       return
@@ -284,21 +319,21 @@ Item {
     }
     if (switchedThisDischarge || !discharging())
       return
+    // Omarchy's battery service sets the remembered battery profile on unplug,
+    // which takes about a second and would undo a switch made meanwhile.
+    if (Date.now() - unpluggedAt < 5000)
+      return
     var level = batteryLevel()
     if (level < 0 || level > threshold)
       return
-    setSwitched(true)
     if (saver) {
+      setSwitched(true)
       log("battery at " + level + "%, already in power-saver")
       return
     }
-    log("battery at " + level + "% (threshold " + threshold + "%), switching from " + profileName() + " to power-saver")
-    autoSwitch = {
-      "level": level,
-      "from": profileName(),
-      "at": Date.now()
-    }
-    PowerProfiles.profile = PowerProfile.PowerSaver
+    switchedThisDischarge = true
+    switchedWriter.level = level
+    switchedWriter.running = true
   }
 
   // Set by checkBattery as it switches, so the notification can say why.
@@ -511,7 +546,9 @@ Item {
     function onOnBatteryChanged() {
       // Leave the immediate switch to Omarchy's battery service, which picks
       // the remembered battery profile on unplug; the timer checks after it.
-      if (!UPower.onBattery)
+      if (UPower.onBattery)
+        root.unpluggedAt = Date.now()
+      else
         root.rearm()
     }
   }
@@ -549,9 +586,7 @@ Item {
 
   Component.onCompleted: {
     readSettings()
-    if (effectsScript === "") {
-      switchedLoaded = true
-    } else {
+    if (effectsScript !== "") {
       switchedReader.command = ["bash", "-c", effectsScript, "power-saver", "switched"]
       switchedReader.running = true
     }
