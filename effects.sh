@@ -71,7 +71,9 @@ private_dir() {
     local mode=""
     [[ -n $1 && -d $1 && ! -L $1 && -O $1 ]] && mode=$(stat -c %a "$1" 2>/dev/null)
     # Anything but an octal mode without group or other write fails closed.
-    [[ $mode =~ ^[0-7]{3,4}$ ]] && ! ((8#$mode & 8#022))
+    if ! [[ $mode =~ ^[0-7]{3,4}$ ]] || ((8#$mode & 8#022)); then
+        return 1
+    fi
 }
 runtime=${XDG_RUNTIME_DIR:-}
 private_dir "$runtime" || fail "no private runtime directory in XDG_RUNTIME_DIR"
