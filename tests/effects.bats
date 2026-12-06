@@ -418,16 +418,26 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     [ "$(reloads)" -eq 0 ]
 }
 
-@test "a symlinked switched marker is removed, not followed" {
+@test "a symlinked switched marker is an error, and replaced, not followed" {
     echo 1 >"$BATS_TEST_TMPDIR/target"
     ln -s "$BATS_TEST_TMPDIR/target" "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched"
     effects switched
-    [ "$output" = "switched 0" ]
-    [ ! -L "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
+    [ "$status" -eq 1 ]
+    [[ $output == "error: "*"is not a plain file of ours" ]]
+    [ -L "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
     effects switched 1
     [ "$(cat "$BATS_TEST_TMPDIR/target")" = 1 ]
     [ -f "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
     [ ! -L "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched" ]
+}
+
+@test "a switched marker holding anything but 1 is an error, not unset" {
+    for value in "" 0 x 11; do
+        printf %s "$value" >"$XDG_RUNTIME_DIR/seaglenet-power-saver.switched"
+        effects switched
+        [ "$status" -eq 1 ]
+        [[ $output == "error: invalid switched marker"* ]]
+    done
 }
 
 @test "only the start of a large switched marker is read" {
@@ -453,8 +463,32 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     touch "$XDG_RUNTIME_DIR/seaglenet-power-saver.switched/keep"
     effects switched
     [ "$status" -eq 1 ]
-    [[ $output == "error: rm failed"* ]]
+    [[ $output == "error: "*"is not a plain file of ours" ]]
     effects switched 1
     [ "$status" -eq 1 ]
     [[ $output != *"switched 1"* ]]
+}
+
+@test "a lock file that is a symlink or not a plain file is refused" {
+    ln -s "$BATS_TEST_TMPDIR/target" "$XDG_RUNTIME_DIR/seaglenet-power-saver.lock"
+    effects normal
+    [ "$status" -eq 1 ]
+    [[ $output == "error: "*"is not a plain file of ours" ]]
+    [ ! -e "$BATS_TEST_TMPDIR/target" ]
+    rm "$XDG_RUNTIME_DIR/seaglenet-power-saver.lock"
+    mkfifo "$XDG_RUNTIME_DIR/seaglenet-power-saver.lock"
+    effects normal
+    [ "$status" -eq 1 ]
+}
+
+@test "a symlinked toggle file is replaced, not written through" {
+    mkdir -p "$(dirname "$TOGGLE")"
+    echo keep >"$BATS_TEST_TMPDIR/target"
+    ln -s "$BATS_TEST_TMPDIR/target" "$TOGGLE"
+    effects saver blur
+    [ "$status" -eq 0 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/target")" = keep ]
+    [ ! -L "$TOGGLE" ]
+    [[ $(<"$TOGGLE") == "$HEADER"* ]]
+    [ -z "$(find "$(dirname "$TOGGLE")" -name '.power-saver.*')" ]
 }

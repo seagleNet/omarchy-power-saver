@@ -248,6 +248,8 @@ Item {
   Process {
     id: switchedWriter
     property int level: 0
+    // The profile when the write started; one picked meanwhile wins.
+    property var profile: null
     command: ["bash", "-c", root.effectsScript, "power-saver", "switched", "1"]
     stdout: StdioCollector {
       waitForEnd: true
@@ -258,7 +260,7 @@ Item {
           return
         }
         // Plugged in, or switched by hand, while the marker was written.
-        if (!root.switchedThisDischarge || !UPower.onBattery || root.saver)
+        if (!root.switchedThisDischarge || !root.discharging() || PowerProfiles.profile !== switchedWriter.profile)
           return
         root.log("battery at " + switchedWriter.level + "% (threshold " + root.threshold + "%), switching from " + root.profileName() + " to power-saver")
         root.autoSwitch = {
@@ -333,6 +335,7 @@ Item {
     }
     switchedThisDischarge = true
     switchedWriter.level = level
+    switchedWriter.profile = PowerProfiles.profile
     switchedWriter.running = true
   }
 

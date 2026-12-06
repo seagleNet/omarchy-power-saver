@@ -55,27 +55,34 @@ fi
 if ! [[ $runtime_mode =~ ^[0-7]{3,4}$ ]] || ((8#$runtime_mode & 8#022)); then
     fail "no private runtime directory in XDG_RUNTIME_DIR"
 fi
-exec 9>"$runtime/seaglenet-power-saver.lock" || fail "could not open the lock file"
+lock="$runtime/seaglenet-power-saver.lock"
+# Opening for writing follows a symlink and blocks on a FIFO.
+if [[ -L $lock || -e $lock && ! (-f $lock && -O $lock) ]]; then
+    fail "$lock is not a plain file of ours"
+fi
+exec 9>"$lock" || fail "could not open the lock file"
 flock 9 || fail "could not take the lock"
 brightness_state="$runtime/seaglenet-power-saver.brightness"
 # `switched` prints whether the low-battery switch already happened this
-# discharge, `switched 1` or `switched 0` sets it. A symlink or a file not
-# ours is removed, and at most two bytes of the marker are read. A marker
-# that cannot be read is an error, so Service.qml does not switch again.
+# discharge, `switched 1` or `switched 0` sets it. At most two bytes of the
+# marker are read. A marker that cannot be read, or holds anything but 1, or is
+# a symlink or a file not ours, is an error and is kept, so Service.qml does
+# not switch again; `switched 0` and `switched 1` replace it.
 if [[ $1 == switched ]]; then
     marker="$runtime/seaglenet-power-saver.switched"
-    if [[ -e $marker || -L $marker ]] && ! [[ -f $marker && ! -L $marker && -O $marker ]]; then
-        try rm -f "$marker"
-    fi
     case ${2-} in
     "")
-        value=""
-        if [[ -f $marker ]]; then
+        if [[ -e $marker || -L $marker ]]; then
+            [[ -f $marker && ! -L $marker && -O $marker ]] || fail "$marker is not a plain file of ours"
             value=$(head -c 2 -- "$marker" 2>/dev/null) || fail "could not read $marker"
+            [[ $value == 1 ]] || fail "invalid switched marker ${value@Q}"
+            echo "switched 1"
+        else
+            echo "switched 0"
         fi
-        [[ $value == 1 ]] && echo "switched 1" || echo "switched 0"
         ;;
     1)
+        try rm -f "$marker"
         echo 1 >"$marker" || fail "could not write $marker"
         echo "switched 1"
         ;;
@@ -221,7 +228,13 @@ write_toggle() {
     if [[ -n $1 ]]; then
         if [[ $(cat "$file" 2>/dev/null)$nl != "$text" ]]; then
             try mkdir -p "$toggles"
-            try tee "$file" <<<"${text%"$nl"}"
+            # Replaced, never written through, so a symlink there is not followed.
+            # Hyprland only loads *.lua, so it never sees the temporary file.
+            tmp=$(mktemp "$toggles/.power-saver.XXXXXX") || fail "could not create a file in $toggles"
+            if ! printf '%s\n' "${text%"$nl"}" >"$tmp" || ! mv -fT -- "$tmp" "$file"; then
+                rm -f "$tmp"
+                fail "could not write $file"
+            fi
             changed=1
         fi
     elif [[ -f $file ]]; then
