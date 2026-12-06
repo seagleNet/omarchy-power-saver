@@ -40,9 +40,13 @@ try() {
     local err
     err=$("$@" 2>&1 >/dev/null) || fail "$1 failed: ${err:-exit code $?}"
 }
-# A hung Hyprland socket must not hold the lock forever.
+# Every outside command has a deadline, so a hung Hyprland socket or backlight
+# driver cannot hold the lock, or the plugin waiting on this run, forever.
 hyprctl() {
     timeout 10 hyprctl "$@"
+}
+brightnessctl() {
+    timeout 10 brightnessctl "$@"
 }
 # Replaces file $1 with the line $2 through a temporary file beside it, so a
 # symlink there is replaced rather than followed, and a crash never leaves
@@ -143,7 +147,7 @@ dim_screen() {
             return
         fi
     else
-        device=$(omarchy-hw-display 2>/dev/null) || device=""
+        device=$(timeout 10 omarchy-hw-display 2>/dev/null) || device=""
         if [[ -z $device ]] || ! read -r current max < <(read_brightness "$device"); then
             echo "no backlight"
             return
