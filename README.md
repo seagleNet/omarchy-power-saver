@@ -101,8 +101,10 @@ Then go back with Ctrl+Alt+F1 (or F7), and remove or raise `refreshRate`.
 - The profile is set directly, not through `omarchy-powerprofiles-set`, so
   Omarchy's remembered battery profile stays as you chose it.
 - Effects and the refresh rate go into one file,
-  `~/.local/state/omarchy/toggles/hypr/power-saver.lua`, which Omarchy loads
-  after your config, like its own toggles. Deleting it restores your settings.
+  `~/.local/state/omarchy/toggles/hypr/power-saver.lua` (under
+  `$XDG_STATE_HOME` if set), which Omarchy loads after your config, like its
+  own toggles. Deleting it restores your settings. A file there that the plugin
+  didn't write is left alone, and the plugin logs why.
 - That file is deleted when `power-saver` ends and whenever the plugin is
   unloaded (disable, remove, reload, shell restart, logout). If you're still in
   `power-saver`, the plugin writes it again on the next start.

@@ -14,7 +14,7 @@
 setup_file() {
     [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || skip "needs a running Hyprland session"
     command -v jq >/dev/null || skip "needs jq"
-    export TOGGLE="$HOME/.local/state/omarchy/toggles/hypr/power-saver.lua"
+    export TOGGLE="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/hypr/power-saver.lua"
     export SAVED="$BATS_FILE_TMPDIR/power-saver.lua.saved"
     export ERRORS_BEFORE="$BATS_FILE_TMPDIR/configerrors"
     export VALUES_BEFORE="$BATS_FILE_TMPDIR/values"

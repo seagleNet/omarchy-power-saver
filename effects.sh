@@ -61,21 +61,23 @@ supported() {
 # The lock and the brightness state live in the user's own runtime directory,
 # and nowhere else: in a shared one such as /tmp another user could create
 # them first, and the state is read back into arithmetic.
+# Whether $1 is a directory of ours, not a symlink, that no one else can write
+# to, so files in it cannot be swapped between a check and their use.
+private_dir() {
+    local mode=""
+    [[ -n $1 && -d $1 && ! -L $1 && -O $1 ]] && mode=$(stat -c %a "$1" 2>/dev/null)
+    # Anything but an octal mode without group or other write fails closed.
+    [[ $mode =~ ^[0-7]{3,4}$ ]] && ! ((8#$mode & 8#022))
+}
 runtime=${XDG_RUNTIME_DIR:-}
-runtime_mode=""
-if [[ -n $runtime && -d $runtime && ! -L $runtime && -O $runtime ]]; then
-    runtime_mode=$(stat -c %a "$runtime" 2>/dev/null)
-fi
-# Anything but an octal mode without group or other write fails closed.
-if ! [[ $runtime_mode =~ ^[0-7]{3,4}$ ]] || ((8#$runtime_mode & 8#022)); then
-    fail "no private runtime directory in XDG_RUNTIME_DIR"
-fi
+private_dir "$runtime" || fail "no private runtime directory in XDG_RUNTIME_DIR"
 lock="$runtime/seaglenet-power-saver.lock"
 # Opening for writing follows a symlink and blocks on a FIFO.
 if [[ -L $lock || -e $lock && ! (-f $lock && -O $lock) ]]; then
     fail "$lock is not a plain file of ours"
 fi
-exec 9>"$lock" || fail "could not open the lock file"
+# Appending, so the open never truncates a file, even one swapped in meanwhile.
+exec 9>>"$lock" || fail "could not open the lock file"
 flock -w 30 9 || fail "could not take the lock within 30 seconds"
 brightness_state="$runtime/seaglenet-power-saver.brightness"
 # `switched` prints whether the low-battery switch already happened this
@@ -238,10 +240,9 @@ refresh_applied() {
 # Writes $1 after the header to the toggle file, or removes the file when $1
 # is empty, and sets $changed when that changed it.
 write_toggle() {
-    local text="-- Written by the seaglenet.power-saver shell plugin while power-saver is active.$nl$1"
+    local text="$header$nl$1"
     if [[ -n $1 ]]; then
         if [[ $toggle_text$nl != "$text" ]]; then
-            try mkdir -p "$toggles"
             # Hyprland only loads *.lua, so it never sees the temporary file.
             replace_file "$file" "${text%"$nl"}"
             toggle_text=${text%"$nl"}
@@ -253,9 +254,22 @@ write_toggle() {
         changed=1
     fi
 }
-toggles="$HOME/.local/state/omarchy/toggles/hypr"
-file="$toggles/power-saver.lua"
 printf -v nl "\n"
+header="-- Written by the seaglenet.power-saver shell plugin while power-saver is active."
+# Where Omarchy loads toggles from. Every toggle write and removal happens from
+# inside it, entered one real directory at a time, so a symlinked omarchy,
+# toggles or hypr directory cannot send them elsewhere.
+toggles="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/toggles/hypr"
+state=${toggles%/omarchy/toggles/hypr}
+try mkdir -p -- "$state"
+cd -P -- "$state" || fail "could not enter $state"
+for part in omarchy toggles hypr; do
+    [[ -L $part ]] && fail "$PWD/$part is a symlink, leaving the toggles alone"
+    [[ -d $part ]] || try mkdir -m 755 -- "$part"
+    cd -- "$part" || fail "could not enter $PWD/$part"
+done
+private_dir "$PWD" || fail "$toggles is not a directory only we can write to"
+file=./power-saver.lua
 mode=$1
 shift
 content=""
@@ -264,15 +278,13 @@ refresh=""
 refresh_rule=""
 refresh_name=""
 refresh_target=""
-# Only ever a plain file of ours, read up to 64 KiB: a symlink or a FIFO there
-# is removed, not followed or waited on.
-if [[ -e $file || -L $file ]] && ! [[ -f $file && ! -L $file && -O $file ]]; then
-    try rm -f "$file"
-    changed=1
-fi
+# Only a plain file of ours that this plugin wrote is ever replaced or removed,
+# and read up to 64 KiB; anything else there is left alone.
 toggle_text=""
-if [[ -f $file ]]; then
-    toggle_text=$(head -c 65536 -- "$file") || fail "could not read $file"
+if [[ -e $file || -L $file ]]; then
+    [[ -f $file && ! -L $file && -O $file ]] || fail "$toggles/power-saver.lua is not a plain file of ours, leaving it alone"
+    toggle_text=$(head -c 65536 -- "$file") || fail "could not read $toggles/power-saver.lua"
+    [[ $toggle_text == "$header" || $toggle_text == "$header$nl"* ]] || fail "$toggles/power-saver.lua was not written by this plugin, leaving it alone"
 fi
 # The rate from before the rule an earlier run wrote, from its comment.
 previous_rate=""

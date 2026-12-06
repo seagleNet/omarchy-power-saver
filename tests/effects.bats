@@ -7,6 +7,8 @@ setup() {
     export PATH="$BATS_TEST_DIRNAME/bin:$PATH"
     export HOME="$BATS_TEST_TMPDIR/home"
     export XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run"
+    # effects.sh writes toggles under it; the throwaway HOME's default instead.
+    unset XDG_STATE_HOME
     export HYPRCTL_LOG="$BATS_TEST_TMPDIR/hyprctl.log"
     export BRIGHTNESS_FILE="$BATS_TEST_TMPDIR/brightness"
     mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
@@ -481,27 +483,6 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     [ "$status" -eq 1 ]
 }
 
-@test "a symlinked toggle file is replaced, not written through" {
-    mkdir -p "$(dirname "$TOGGLE")"
-    echo keep >"$BATS_TEST_TMPDIR/target"
-    ln -s "$BATS_TEST_TMPDIR/target" "$TOGGLE"
-    effects saver blur
-    [ "$status" -eq 0 ]
-    [ "$(cat "$BATS_TEST_TMPDIR/target")" = keep ]
-    [ ! -L "$TOGGLE" ]
-    [[ $(<"$TOGGLE") == "$HEADER"* ]]
-    [ -z "$(find "$(dirname "$TOGGLE")" -name '.seaglenet-power-saver.*')" ]
-}
-
-@test "a FIFO in place of the toggle file is removed, not waited on" {
-    mkdir -p "$(dirname "$TOGGLE")"
-    mkfifo "$TOGGLE"
-    run timeout 10 bash -c "$(<"$REPO/effects.sh")" power-saver saver blur
-    [ "$status" -eq 0 ]
-    [ -f "$TOGGLE" ]
-    [[ $(<"$TOGGLE") == "$HEADER"* ]]
-}
-
 @test "a refused rate after an earlier run puts back that run's file" {
     effects saver blur
     before=$(<"$TOGGLE")
@@ -509,4 +490,56 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     [ "$status" -eq 0 ]
     [ "$output" = $'off blur\nrefresh 165 60\nrefresh failed 60' ]
     [ "$(<"$TOGGLE")" = "$before" ]
+}
+
+@test "a toggle file that is a symlink or FIFO is left alone, not followed or waited on" {
+    mkdir -p "$(dirname "$TOGGLE")"
+    echo keep >"$BATS_TEST_TMPDIR/target"
+    ln -s "$BATS_TEST_TMPDIR/target" "$TOGGLE"
+    effects saver blur
+    [ "$status" -eq 1 ]
+    [[ $output == *"error: "*"is not a plain file of ours, leaving it alone" ]]
+    [ -L "$TOGGLE" ]
+    [ "$(cat "$BATS_TEST_TMPDIR/target")" = keep ]
+    rm "$TOGGLE"
+    mkfifo "$TOGGLE"
+    run timeout 10 bash -c "$(<"$REPO/effects.sh")" power-saver normal
+    [ "$status" -eq 1 ]
+    [ -p "$TOGGLE" ]
+}
+
+@test "a power-saver.lua the plugin did not write is left alone" {
+    mkdir -p "$(dirname "$TOGGLE")"
+    echo "-- mine" >"$TOGGLE"
+    for mode in saver normal; do
+        effects "$mode" blur
+        [ "$status" -eq 1 ]
+        [[ $output == *"was not written by this plugin, leaving it alone" ]]
+        [ "$(cat "$TOGGLE")" = "-- mine" ]
+    done
+    [ "$(reloads)" -eq 0 ]
+}
+
+@test "a symlinked toggles directory is refused, not written through" {
+    mkdir -p "$HOME/.local/state/omarchy" "$BATS_TEST_TMPDIR/elsewhere"
+    ln -s "$BATS_TEST_TMPDIR/elsewhere" "$HOME/.local/state/omarchy/toggles"
+    effects saver blur
+    [ "$status" -eq 1 ]
+    [[ $output == *"toggles is a symlink, leaving the toggles alone" ]]
+    [ -z "$(ls -A "$BATS_TEST_TMPDIR/elsewhere")" ]
+}
+
+@test "the toggles go where Omarchy loads them, under XDG_STATE_HOME" {
+    export XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
+    effects saver blur
+    [ "$status" -eq 0 ]
+    [[ $(<"$XDG_STATE_HOME/omarchy/toggles/hypr/power-saver.lua") == "$HEADER"* ]]
+    [ ! -e "$TOGGLE" ]
+}
+
+@test "opening the lock never truncates it" {
+    echo keep >"$XDG_RUNTIME_DIR/seaglenet-power-saver.lock"
+    effects normal
+    [ "$status" -eq 0 ]
+    [ "$(cat "$XDG_RUNTIME_DIR/seaglenet-power-saver.lock")" = keep ]
 }
