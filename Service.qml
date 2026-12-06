@@ -259,8 +259,14 @@ Item {
           root.warn("could not record the low-battery switch, so it did not switch: " + line.replace(/^error: /, ""))
           return
         }
+        // Rearmed while the marker was written: the rearm's `switched 0` may
+        // have run first, so clear the marker again now that this write is done.
+        if (!root.switchedThisDischarge) {
+          root.setSwitched(false)
+          return
+        }
         // Plugged in, or switched by hand, while the marker was written.
-        if (!root.switchedThisDischarge || !root.discharging() || PowerProfiles.profile !== switchedWriter.profile)
+        if (!root.discharging() || PowerProfiles.profile !== switchedWriter.profile)
           return
         root.log("battery at " + switchedWriter.level + "% (threshold " + root.threshold + "%), switching from " + root.profileName() + " to power-saver")
         root.autoSwitch = {
