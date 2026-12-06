@@ -40,6 +40,21 @@ try() {
     local err
     err=$("$@" 2>&1 >/dev/null) || fail "$1 failed: ${err:-exit code $?}"
 }
+# A hung Hyprland socket must not hold the lock forever.
+hyprctl() {
+    timeout 10 hyprctl "$@"
+}
+# Replaces file $1 with the line $2 through a temporary file beside it, so a
+# symlink there is replaced rather than followed, and a crash never leaves
+# half a file.
+replace_file() {
+    local tmp
+    tmp=$(mktemp "${1%/*}/.seaglenet-power-saver.XXXXXX") || fail "could not create a file beside $1"
+    if ! printf '%s\n' "$2" >"$tmp" || ! mv -fT -- "$tmp" "$1"; then
+        rm -f "$tmp"
+        fail "could not write $1"
+    fi
+}
 supported() {
     ! hyprctl getoption "$1" | grep -q "no such option"
 }
@@ -61,7 +76,7 @@ if [[ -L $lock || -e $lock && ! (-f $lock && -O $lock) ]]; then
     fail "$lock is not a plain file of ours"
 fi
 exec 9>"$lock" || fail "could not open the lock file"
-flock 9 || fail "could not take the lock"
+flock -w 30 9 || fail "could not take the lock within 30 seconds"
 brightness_state="$runtime/seaglenet-power-saver.brightness"
 # `switched` prints whether the low-battery switch already happened this
 # discharge, `switched 1` or `switched 0` sets it. At most two bytes of the
@@ -82,8 +97,7 @@ if [[ $1 == switched ]]; then
         fi
         ;;
     1)
-        try rm -f "$marker"
-        echo 1 >"$marker" || fail "could not write $marker"
+        replace_file "$marker" 1
         echo "switched 1"
         ;;
     0)
@@ -106,7 +120,7 @@ read_brightness() {
 # a plain one of ours holding a device name and two plain decimals is removed.
 read_state() {
     if [[ -f $brightness_state && ! -L $brightness_state && -O $brightness_state ]]; then
-        read -r device saved set <"$brightness_state"
+        read -r -n 200 device saved set <"$brightness_state"
         [[ $device =~ ^[A-Za-z0-9._:-]{1,64}$ && $saved =~ ^(0|[1-9][0-9]{0,8})$ && $set =~ ^(0|[1-9][0-9]{0,8})$ ]] && return 0
     fi
     rm -f "$brightness_state"
@@ -142,7 +156,7 @@ dim_screen() {
         # Read back, since a driver may round the level it was given.
         read -r current max < <(read_brightness "$device") || fail "could not read the brightness of $device"
     fi
-    echo "$device $saved $current" >"$brightness_state" || fail "could not write $brightness_state"
+    replace_file "$brightness_state" "$device $saved $current"
     if ((current < saved)); then
         echo "dimmed $(percent "$saved" "$max") $(percent "$current" "$max")"
     else
@@ -226,19 +240,16 @@ refresh_applied() {
 write_toggle() {
     local text="-- Written by the seaglenet.power-saver shell plugin while power-saver is active.$nl$1"
     if [[ -n $1 ]]; then
-        if [[ $(cat "$file" 2>/dev/null)$nl != "$text" ]]; then
+        if [[ $toggle_text$nl != "$text" ]]; then
             try mkdir -p "$toggles"
-            # Replaced, never written through, so a symlink there is not followed.
             # Hyprland only loads *.lua, so it never sees the temporary file.
-            tmp=$(mktemp "$toggles/.power-saver.XXXXXX") || fail "could not create a file in $toggles"
-            if ! printf '%s\n' "${text%"$nl"}" >"$tmp" || ! mv -fT -- "$tmp" "$file"; then
-                rm -f "$tmp"
-                fail "could not write $file"
-            fi
+            replace_file "$file" "${text%"$nl"}"
+            toggle_text=${text%"$nl"}
             changed=1
         fi
     elif [[ -f $file ]]; then
         try rm -f "$file"
+        toggle_text=""
         changed=1
     fi
 }
@@ -253,10 +264,20 @@ refresh=""
 refresh_rule=""
 refresh_name=""
 refresh_target=""
+# Only ever a plain file of ours, read up to 64 KiB: a symlink or a FIFO there
+# is removed, not followed or waited on.
+if [[ -e $file || -L $file ]] && ! [[ -f $file && ! -L $file && -O $file ]]; then
+    try rm -f "$file"
+    changed=1
+fi
+toggle_text=""
+if [[ -f $file ]]; then
+    toggle_text=$(head -c 65536 -- "$file") || fail "could not read $file"
+fi
 # The rate from before the rule an earlier run wrote, from its comment.
 previous_rate=""
 rate_comment=" -- refresh rate was ([0-9.]+)"
-if [[ -f $file && "$(<"$file")" =~ $rate_comment ]]; then
+if [[ $toggle_text =~ $rate_comment ]]; then
     previous_rate=${BASH_REMATCH[1]}
 fi
 if [[ $mode == saver ]]; then

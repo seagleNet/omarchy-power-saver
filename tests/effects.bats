@@ -490,5 +490,23 @@ hl.config({ decoration = { blur = { enabled = false } } })" ]
     [ "$(cat "$BATS_TEST_TMPDIR/target")" = keep ]
     [ ! -L "$TOGGLE" ]
     [[ $(<"$TOGGLE") == "$HEADER"* ]]
-    [ -z "$(find "$(dirname "$TOGGLE")" -name '.power-saver.*')" ]
+    [ -z "$(find "$(dirname "$TOGGLE")" -name '.seaglenet-power-saver.*')" ]
+}
+
+@test "a FIFO in place of the toggle file is removed, not waited on" {
+    mkdir -p "$(dirname "$TOGGLE")"
+    mkfifo "$TOGGLE"
+    run timeout 10 bash -c "$(<"$REPO/effects.sh")" power-saver saver blur
+    [ "$status" -eq 0 ]
+    [ -f "$TOGGLE" ]
+    [[ $(<"$TOGGLE") == "$HEADER"* ]]
+}
+
+@test "a refused rate after an earlier run puts back that run's file" {
+    effects saver blur
+    before=$(<"$TOGGLE")
+    HYPRCTL_REFUSE_MODE=1 effects saver blur refresh=60
+    [ "$status" -eq 0 ]
+    [ "$output" = $'off blur\nrefresh 165 60\nrefresh failed 60' ]
+    [ "$(<"$TOGGLE")" = "$before" ]
 }
